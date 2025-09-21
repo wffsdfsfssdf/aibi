@@ -1,0 +1,187 @@
+// server.js
+import express from 'express';
+import mongoose from 'mongoose';
+import cors from 'cors';
+import dotenv from 'dotenv';
+import artisanRoutes from './routes/artisanRoutes.js';
+import productRoutes from './routes/productRoutes.js';
+import aiAgentRoutes from './routes/aiAgentRoutes.js';
+
+dotenv.config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// Connect to MongoDB
+mongoose.connect(process.env.MONGODB_URI, {
+  useNewUrlParser: true,
+  useUnifiedTopology: true,
+})
+.then(() => console.log('MongoDB connected'))
+.catch((err) => console.error('MongoDB connection error:', err));
+
+// Routes
+app.use('/api/artisans', artisanRoutes);
+app.use('/api/products', productRoutes);
+app.use('/api/ai-agent', aiAgentRoutes);
+
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+});
+// models/Artisan.js
+import mongoose from 'mongoose';
+
+const artisanSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true },
+  businessName: { type: String, required: true },
+  location: { type: String },
+  description: { type: String },
+  createdAt: { type: Date, default: Date.now },
+});
+
+const Artisan = mongoose.model('Artisan', artisanSchema);
+export default Artisan;
+// models/Product.js
+import mongoose from 'mongoose';
+
+const productSchema = new mongoose.Schema({
+  artisan: { type: mongoose.Schema.Types.ObjectId, ref: 'Artisan', required: true },
+  name: { type: String, required: true },
+  description: { type: String },
+  price: { type: Number, required: true },
+  category: { type: String },
+  images: [String], // URLs of product images
+  createdAt: { type: Date, default: Date.now },
+});
+
+const Product = mongoose.model('Product', productSchema);
+export default Product;
+// routes/artisanRoutes.js
+import express from 'express';
+import Artisan from '../models/Artisan.js';
+
+const router = express.Router();
+
+// Create artisan
+router.post('/', async (req, res) => {
+  try {
+    const artisan = new Artisan(req.body);
+    await artisan.save();
+    res.status(201).json(artisan);
+  } catch (error) {
+    res.status(400).json({ message: error.message });
+  }
+});
+
+// Get all artisans
+router.get('/', async (req, res) => {
+  try {
+    const artisans = await Artisan.find();
+    res.json(artisans);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Get artisan by ID
+router.get('/:id', async (req, res) => {
+  try {
+    const artisan = await Artisan.findById(req.params.id);
+    if (!artisan) return res.status(404).json({ message: 'Artisan not found' });
+    res.json(artisan);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Update artisan
+router.put('/:id', async (req, res) => {
+  try {
+    const updatedArtisan = await Artisan.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!updatedArtisan) return res.status(404).json({ message: 'Artisan not found' });
+    res.json(updatedArtisan);
+  } catch (error) {
+    res.status(400).json({ message: error.message });
+  }
+});
+
+// Delete artisan
+router.delete('/:id', async (req, res) => {
+  try {
+    const deletedArtisan = await Artisan.findByIdAndDelete(req.params.id);
+    if (!deletedArtisan) return res.status(404).json({ message: 'Artisan not found' });
+    res.json({ message: 'Artisan deleted' });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+export default router;
+// routes/aiAgentRoutes.js
+import express from 'express';
+import { Configuration, OpenAIApi } from 'openai';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const router = express.Router();
+
+// Initialize OpenAI client
+const configuration = new Configuration({
+  apiKey: process.env.OPENAI_API_KEY,
+});
+const openai = new OpenAIApi(configuration);
+
+// POST /api/ai-agent
+// Expect body: { artisan: {...}, products: [...] }
+// Returns AI-generated analysis and ideas
+router.post('/', async (req, res) => {
+  try {
+    const { artisan, products } = req.body;
+
+    if (!artisan || !products) {
+      return res.status(400).json({ message: 'artisan and products data required' });
+    }
+
+    // Build prompt for AI agent
+    const prompt = `
+You are a business consultant AI for artisans. Given the artisan's business details and their product list, provide:
+
+1. Pricing analysis comparing their prices to typical market rates.
+2. Suggestions on how to improve product offerings.
+3. Ideas for business growth and expansion.
+4. Marketing and sales tips tailored to this artisan.
+
+Artisan info:
+Name: ${artisan.name}
+Business Name: ${artisan.businessName}
+Location: ${artisan.location || 'N/A'}
+Description: ${artisan.description || 'N/A'}
+
+Products:
+${products.map((p, i) => `${i + 1}. ${p.name} - Price: $${p.price} - Category: ${p.category || 'N/A'}`).join('\n')}
+
+Provide clear and actionable insights.
+`;
+
+    // Call OpenAI GPT
+    const completion = await openai.createChatCompletion({
+      model: 'gpt-4',
+      messages: [{ role: 'system', content: 'You are a helpful business advisor AI.' }, { role: 'user', content: prompt }],
+      max_tokens: 600,
+      temperature: 0.7,
+    });
+
+    const aiResponse = completion.data.choices[0].message.content;
+
+    res.json({ insights: aiResponse });
+  } catch (error) {
+    console.error('AI Agent error:', error);
+    res.status(500).json({ message: 'AI agent error', error: error.message });
+  }
+});
+
+export default router;
